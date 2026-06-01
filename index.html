@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+    <meta charset="UTF-8">
+    <title>WebCraft - Wersja 2.0</title>
+    <style>
+        body { margin: 0; overflow: hidden; background: #87CEEB; font-family: 'Courier New', Courier, monospace; user-select: none; }
+        #ui { position: absolute; bottom: 15px; width: 100%; display: flex; flex-direction: column; align-items: center; pointer-events: none; }
+        .bars { display: flex; gap: 150px; margin-bottom: 10px; }
+        .bar-bg { width: 150px; height: 15px; background: rgba(0,0,0,0.6); border: 2px solid #222; }
+        .health-fill { width: 100%; height: 100%; background: #ff3333; }
+        .hunger-fill { width: 90%; height: 100%; background: #aa6622; }
+        .hotbar { display: flex; gap: 2px; background: rgba(0,0,0,0.4); padding: 4px; border: 2px solid #222; }
+        .slot { width: 40px; height: 40px; background: rgba(255,255,255,0.2); border: 2px solid #777; display: flex; align-items: center; justify-content: center; color: white; font-weight: bold; text-shadow: 1px 1px 0 #000; }
+        .slot.active { border-color: #fff; box-shadow: 0 0 10px rgba(255,255,255,0.5); }
+        #crosshair { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); color: rgba(255,255,255,0.8); font-size: 24px; pointer-events: none; }
+        #menu { position: absolute; width: 100%; height: 100%; background-color: rgba(0,0,0,0.7); display: flex; flex-direction: column; align-items: center; justify-content: center; color: white; cursor: pointer; z-index: 10; }
+    </style>
+</head>
+<body oncontextmenu="return false;">
+
+    <div id="menu">
+        <h1>WEBCRAFT 2.0</h1>
+        <p>Kliknij na ekran, aby zagrać</p>
+        <p style="color: #aaa;">WASD - Ruch | Spacja - Skok | LPM - Niszcz | PPM - Buduj | 1-5 - Bloki</p>
+    </div>
+
+    <div id="crosshair">+</div>
+
+    <div id="ui">
+        <div class="bars">
+            <div class="bar-bg"><div class="health-fill"></div></div>
+            <div class="bar-bg"><div class="hunger-fill"></div></div>
+        </div>
+        <div class="hotbar">
+            <div class="slot active" style="background-color: #55aa55;">1</div>
+            <div class="slot" style="background-color: #8b4513;">2</div>
+            <div class="slot" style="background-color: #808080;">3</div>
+            <div class="slot" style="background-color: #f4a460;">4</div>
+            <div class="slot" style="background-color: #2244cc;">5</div>
+            <div class="slot">6</div><div class="slot">7</div><div class="slot">8</div><div class="slot">9</div>
+        </div>
+    </div>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/PointerLockControls.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/simplex-noise/2.4.0/simplex-noise.min.js"></script>
+
+    <script>
+        // --- INICJALIZACJA ---
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x87CEEB);
+        scene.fog = new THREE.Fog(0x87CEEB, 20, 50);
+
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+        const renderer = new THREE.WebGLRenderer({ antialias: false });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        
+        // Aktywacja cieni
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        document.body.appendChild(renderer.domElement);
+
+        // --- OŚWIETLENIE, SŁOŃCE I CIENIE ---
+        const ambientLight = new THREE.AmbientLight(0x606060); // Podstawowe rozjaśnienie
+        scene.add(ambientLight);
+
+        const sunLight = new THREE.DirectionalLight(0xffffff, 1.2);
+        sunLight.position.set(30, 50, 20); // Stała pozycja słońca
+        sunLight.castShadow = true;
+        
+        // Konfiguracja zasięgu cieni
+        const d = 40;
+        sunLight.shadow.camera.left = -d;
+        sunLight.shadow.camera.right = d;
+        sunLight.shadow.camera.top = d;
+        sunLight.shadow.camera.bottom = -d;
+        sunLight.shadow.camera.near = 0.5;
+        sunLight.shadow.camera.far = 150;
+        sunLight.shadow.mapSize.width = 2048; // Jakość cieni
+        sunLight.shadow.mapSize.height = 2048;
+        scene.add(sunLight);
+
+        // Model słońca na niebie
+        const sunGeo = new THREE.BoxGeometry(6, 6, 6);
+        const sunMat = new THREE.MeshBasicMaterial({ color: 0xffdd00 });
+        const sunMesh = new THREE.Mesh(sunGeo, sunMat);
+        sunMesh.position.copy(sunLight.position);
+        scene.add(sunMesh);
+
+        // --- STEROWANIE ---
+        const controls = new THREE.PointerLockControls(camera, document.body);
+        const menu = document.getElementById('menu');
+        menu.addEventListener('click', () => controls.lock());
+        controls.addEventListener('lock', () => menu.style.display = 'none');
+        controls.addEventListener('unlock', () => menu.style.display = 'flex');
+        scene.add(controls.getObject());
+
+        // --- BAZA DANYCH BLOKÓW ---
+        const blockGeometry = new THREE.BoxGeometry(1, 1, 1);
+        const materials = [
+            new THREE.MeshLambertMaterial({ color: 0x55aa55 }), // 0: Trawa
+            new THREE.MeshLambertMaterial({ color: 0x8b4513 }), // 1: Ziemia
+            new THREE.MeshLambertMaterial({ color: 0x808080 }), // 2: Kamień
+            new THREE.MeshLambertMaterial({ color: 0xf4a460 }), // 3: Piasek
+            new THREE.MeshLambertMaterial({ color: 0x2244cc, transparent: true, opacity: 0.8 }) // 4: Woda
+        ];
+        
+        let currentBlockIndex = 0;
+        const blocksArray = []; 
+        const worldBlocks = new Map(); // Mapa przechowująca pozycje X,Y,Z dla systemu kolizji
+
+        function addBlock(x, y, z, type) {
+            const block = new THREE.Mesh(blockGeometry, materials[type]);
+            block.position.set(x, y, z);
+            block.castShadow = (type !== 4); // Woda nie rzuca cienia
+            block.receiveShadow = true;
+            scene.add(block);
+            blocksArray.push(block);
+            worldBlocks.set(`${Math.round(x)},${Math.round(y)},${Math.round(z)}`, block);
+        }
+
+        function removeBlock(mesh) {
+            scene.remove(mesh);
+            blocksArray.splice(blocksArray.indexOf(mesh), 1);
+            worldBlocks.delete(`${Math.round(mesh.position.x)},${Math.round(mesh.position.y)},${Math.round(mesh.position.z)}`);
+        }
+
+        // --- GENEROWANIE TERENU (SIMPLEX NOISE) ---
+        const simplex = new SimplexNoise();
+        for (let x = -25; x <= 25; x++) {
+            for (let z = -25; z <= 25; z++) {
+                // Generowanie płynnych wzgórz (wartość od -3 do 3)
+                let height = Math.round(simplex.noise2D(x / 18, z / 18) * 4);
+                
+                let surfaceType = 0; // Domyślnie trawa
+                if (height < -1) surfaceType = 3; // Piasek przy wodzie
+
+                addBlock(x, height, z, surfaceType); // Powierzchnia
+                addBlock(x, height - 1, z, 1);       // Ziemia pod spodem
+                addBlock(x, height - 2, z, 2);       // Kamień
+                addBlock(x, height - 3, z, 2);       // Skała macierzysta
+
+                // Zalewanie dołków wodą (poziom morza = -1)
+                if (height < -1) {
+                    for (let w = height + 1; w <= -1; w++) {
+                        addBlock(x, w, z, 4);
+                    }
+                }
+            }
+        }
+
+        // --- USTAWIENIE GRACZA ---
+        let spawnY = 5;
+        // Znajdź najwyższy punkt w centrum, żeby nie pojawić się pod ziemią
+        for (let y = 10; y > -10; y--) {
+            if (worldBlocks.has(`0,${y},0`)) { spawnY = y + 2; break; }
+        }
+        controls.getObject().position.set(0, spawnY, 0);
+
+        // --- OBRYS BLOKU (HIGHLIGHT) ---
+        const outlineGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(1.02, 1.02, 1.02));
+        const outlineMat = new THREE.LineBasicMaterial({ color: 0x000000, linewidth: 2 });
+        const outlineMesh = new THREE.LineSegments(outlineGeo, outlineMat);
+        outlineMesh.visible = false;
+        scene.add(outlineMesh);
+
+        // --- MECHANIKA KOPANIA I BUDOWANIA ---
+        const raycaster = new THREE.Raycaster();
+        const centerScreen = new THREE.Vector2(0, 0);
+
+        window.addEventListener('mousedown', (event) => {
+            if (!controls.isLocked) return;
+            
+            raycaster.setFromCamera(centerScreen, camera);
+            const intersects = raycaster.intersectObjects(blocksArray);
+
+            if (intersects.length > 0 && intersects[0].distance < 6) {
+                const hit = intersects[0];
+                if (event.button === 0) { // LPM: Zniszcz
+                    removeBlock(hit.object);
+                } 
+                else if (event.button === 2) { // PPM: Buduj
+                    const pos = hit.object.position.clone().add(hit.face.normal);
+                    // Zapobiegaj budowaniu bloku w miejscu, gdzie stoi gracz
+                    if (!checkCollision(pos)) {
+                        addBlock(pos.x, pos.y, pos.z, currentBlockIndex);
+                    }
+                }
+            }
+        });
+
+        // Zmiana przedmiotu
+        const slots = document.querySelectorAll('.slot');
+        window.addEventListener('keydown', (e) => {
+            if (e.key >= '1' && e.key <= '5') {
+                currentBlockIndex = parseInt(e.key) - 1;
+                slots.forEach(slot => slot.classList.remove('active'));
+                slots[currentBlockIndex].classList.add('active');
+            }
+        });
+
+        // --- KLAWIATURA I RUCH ---
